@@ -1,0 +1,53 @@
+name: Sync and Release coolfox
+
+on:
+  schedule:
+    - cron: '0 */1 * * *' # Checks every 1 hours
+  workflow_dispatch: # Allows manual trigger from the Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      has_new_commits: ${{ steps.sync.outputs.has_new_commits }}
+    steps:
+      - name: Checkout Fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.sync_token }}
+
+      - name: Sync with Upstream
+        id: sync
+        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4.3
+        with:
+          target_sync_branch: main
+          target_repo_token: ${{ secrets.sync_token }}
+          upstream_sync_branch: main
+          upstream_sync_repo: trustno1-coder/VIctory-NVIDIA
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.has_new_commits == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Latest Code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Release EXE
+        run: cargo build --release
+
+      - name: Publish EXE to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: VIctory-NVIDIA Build #${{ github.run_number }}
+          files: target/release/*.exe
