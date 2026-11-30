@@ -1,9 +1,9 @@
-name: Sync and Release coolfox
+name: Sync and Release cool_fox
 
 on:
   schedule:
-    - cron: '13,43 * * * *' # Runs at :13 and :43 past every hour (less crowded)
-  workflow_dispatch: # Allows manual trigger from the Actions tab
+    - cron: '17,47 * * * *' # Nudged minutes to help force-register the cron timer
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -50,12 +50,45 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Release EXE
-        run: cargo build --release
+        run: cargo build --release --locked -p victory
+
+      - name: Check for Duplicate EXE & Clean Up Old Duplicates
+        id: check_exe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.sync_token }}
+        run: |
+          EXE_FILE=$(ls target/release/*.exe | head -n 1)
+          NEW_HASH=$(sha256sum "$EXE_FILE" | awk '{print $1}')
+          echo "New EXE SHA256: $NEW_HASH"
+
+          # Delete any existing releases that already have this exact same SHA-256 hash
+          TAGS=$(gh release list --limit 100 --json tagName -q '.[].tagName')
+          for TAG in $TAGS; do
+            BODY=$(gh release view "$TAG" --json body -q .body 2>/dev/null || echo "")
+            if echo "$BODY" | grep -q "$NEW_HASH"; then
+              echo "Deleting duplicate release: $TAG"
+              gh release delete "$TAG" --yes --cleanup-tag
+            fi
+          done
+
+          # Check if the most recent remaining release has a different hash
+          LATEST_BODY=$(gh release view --json body -q .body 2>/dev/null || echo "")
+          LATEST_HASH=$(echo "$LATEST_BODY" | grep -oE '[a-f0-9]{64}' | head -n 1 || echo "none")
+
+          if [ "$NEW_HASH" != "$LATEST_HASH" ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+            echo "hash=$NEW_HASH" >> $GITHUB_OUTPUT
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+          fi
 
       - name: Publish EXE to Releases
+        if: steps.check_exe.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.sync_token }}
           tag_name: build-${{ github.run_number }}
-          name: coolfox Build #${{ github.run_number }}
+          name: Vice-Tay Build #${{ github.run_number }}
+          body: "Automated build. EXE SHA256: `${{ steps.check_exe.outputs.hash }}`"
           files: target/release/*.exe
